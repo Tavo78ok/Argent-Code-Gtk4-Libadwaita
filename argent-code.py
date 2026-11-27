@@ -7,6 +7,8 @@ Cambios v0.2.3:
   - Corrección en la aplicación del esquema de color en nuevos buffers.
   - Limpieza de código duplicado en el panel de preferencias.
   - Compatibilidad segura para el diálogo de atajos de teclado.
+  - Soporte para abrir archivos desde el menú contextual del SO
+    (HANDLES_OPEN + do_open).
 """
 
 import os
@@ -878,6 +880,19 @@ class ArgenCodeWindow(Adw.ApplicationWindow):
         self._add_recent(abs_path)
         self.lbl_status.set_text(f"Archivo abierto: {path}")
 
+    def _open_paths_deferred(self, paths):
+        """Abre archivos recibidos vía do_open (menú contextual, CLI, etc.).
+
+        Se ejecuta desde GLib.idle_add para garantizar que la ventana
+        ya esté realizada en el loop principal.
+        """
+        for path in paths:
+            try:
+                self.open_file_path(path)
+            except Exception as e:
+                print(f"[argen-code] no se pudo abrir {path}: {e}")
+        return False
+
     def _on_cursor_changed(self, buffer, pspec):
         page = self.tab_view.get_selected_page()
         if page is None:
@@ -1385,7 +1400,8 @@ class ArgenCodeApp(Adw.Application):
     def __init__(self):
         super().__init__(
             application_id="org.openargentos.argencode",
-            flags=Gio.ApplicationFlags.DEFAULT_FLAGS,
+            flags=Gio.ApplicationFlags.DEFAULT_FLAGS
+                  | Gio.ApplicationFlags.HANDLES_OPEN,
         )
         self.set_accels_for_action("win.new-tab", ["<Control>n"])
         self.set_accels_for_action("win.open", ["<Control>o"])
@@ -1412,6 +1428,29 @@ class ArgenCodeApp(Adw.Application):
         if not win:
             win = ArgenCodeWindow(application=self)
         win.present()
+
+    def do_open(self, files, n_files, hint):
+        """Maneja la apertura de archivos externos.
+
+        Se dispara cuando el SO lanza la app con archivos vía el menú
+        contextual ("Abrir con…"), o por línea de comandos.
+        """
+        win = self.props.active_window
+        if not win:
+            win = ArgenCodeWindow(application=self)
+        win.present()
+
+        paths = []
+        for file in files:
+            path = file.get_path()
+            if path:
+                paths.append(path)
+
+        if paths:
+            # Diferimos hasta que la ventana esté realizada en el
+            # loop principal. Evita que el archivo no se muestre
+            # en el primer arranque en frío.
+            GLib.idle_add(win._open_paths_deferred, paths)
 
 
 if __name__ == "__main__":
